@@ -67,7 +67,7 @@ function makeMessage(content, { bot = false } = {}) {
       sendTyping: vi.fn().mockResolvedValue(undefined),
       send: vi.fn().mockResolvedValue(undefined),
     },
-    guild: { channels },
+    guild: { channels, members: { me: null} },
   };
 }
 
