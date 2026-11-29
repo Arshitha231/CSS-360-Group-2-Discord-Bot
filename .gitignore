@@ -4,3 +4,5 @@ build**/.env
 **/.env
 favorites.json
 favorites-test.json
+favorites.json.corrupted-*.bak
+favorites-test.json.corrupted-*.bak
