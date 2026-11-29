@@ -1,7 +1,34 @@
+import fs from "node:fs";
 import { EmbedBuilder } from "discord.js";
 
 const favorites = new Map();
+const favoritesFile = new URL(
+    process.env.NODE_ENV === "test"
+        ? "../../favorites-test.json"
+        : "../../favorites.json",
+    import.meta.url
+);
 
+// Load saved favorites if the JSON file exists
+if (fs.existsSync(favoritesFile)) {
+  try {
+    const data = fs.readFileSync(favoritesFile, "utf8");
+    const parsedData = JSON.parse(data);
+
+    for (const [userId, songs] of Object.entries(parsedData)) {
+      favorites.set(userId, songs);
+    }
+  } catch (error) {
+    console.error("Failed to load favorite songs:", error);
+    throw error;
+  }
+}
+// Save updated favorites to the JSON file
+function saveFavorites() {
+    const favoritesObject = Object.fromEntries(favorites);
+    const jsonData = JSON.stringify(favoritesObject);
+    fs.writeFileSync(favoritesFile, jsonData);
+}
 // Prefer plain message text; for embed-only song cards, build a title and
 // artist string from the first titled embed.
 function getSongFromMessage(message) {
@@ -36,7 +63,7 @@ function normalizeSong(song) {
 }
 
 const event = {
-    name: "messageCreate",
+  name: "messageCreate",
 
     async execute(message) {
         // Begin handling a user's favorite command. Ignore bot messages, then
@@ -101,8 +128,21 @@ const event = {
             }
 
             const [removedSong] = userFavorites.splice(index, 1);
-            if (userFavorites.length === 0) favorites.delete(userId);
-            return message.reply(`Removed ${removedSong} from your favorites.`);
+
+if (userFavorites.length === 0) {
+    favorites.delete(userId);
+}
+
+try {
+    saveFavorites();
+} catch (error) {
+    userFavorites.splice(index, 0, removedSong);
+    favorites.set(userId, userFavorites);
+    console.error("Failed to remove favorite song:", error);
+    return message.reply("Unable to remove your favorite song.");
+}
+
+return message.reply(`Removed ${removedSong} from your favorites.`);
         }
 
         if (content === "/clearFavorites") {
@@ -111,8 +151,18 @@ const event = {
                 return message.reply("Your favorites list is already empty.");
             }
 
-            favorites.delete(userId);
-            return message.reply("Your favorites list has been cleared.");
+        const previousFavorites = favorites.get(userId);
+        favorites.delete(userId);
+
+        try {
+        saveFavorites();
+}       catch (error) {
+        favorites.set(userId, previousFavorites);
+        console.error("Failed to clear favorite songs:", error);
+        return message.reply("Unable to clear your favorite songs.");
+}
+
+        return message.reply("Your favorites list has been cleared.");
         }
 
         if (content !== "/saveFavorite") return;
@@ -162,11 +212,25 @@ const event = {
             return message.reply("That song is already in your favorites.");
         }
 
+               const hadFavorites = favorites.has(userId);
+
         userFavorites.push(song);
         favorites.set(userId, userFavorites);
+
+        try {
+            saveFavorites();
+        } catch (error) {
+            userFavorites.pop();
+
+            if (!hadFavorites) {
+                favorites.delete(userId);
+            }
+
+            console.error("Failed to save favorite songs:", error);
+            return message.reply("Unable to save your favorite song.");
+        }
+
         await message.reply("Added to your favorites!");
-        // End of command handling: successful saves are confirmed here, while
-        // other supported paths return after sending their response.
     }
 };
 

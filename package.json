@@ -6,10 +6,10 @@
   "scripts": {
     "start": "node src/events/index.js",
     "lint": "eslint .",
-    "testMike": "node --test test_Michael/favorite-song.test.js",
-    "testTyler": "vitest run test_Tyler/favoriteSong.unit.test.js",
-    "smokeTest": "vitest run test_Tyler/messageCreate.smoke.test.js",
-    "testGuess": "node --test test/guess-game.test.js"
+    "testMike": "NODE_ENV=test node --test test_Michael/favorite-song.test.js",
+    "testTyler": "NODE_ENV=test vitest run test_Tyler/favoriteSong.unit.test.js",
+    "smokeTest": "NODE_ENV=test vitest run test_Tyler/messageCreate.smoke.test.js",
+    "testGuess": "NODE_ENV=test node --test test/guess-game.test.js"
 
   },
   "license": "ISC",
