@@ -1,0 +1,368 @@
+
+import fs from "node:fs";
+import { EmbedBuilder } from "discord.js";
+import { searchITunes } from "../commands/song.js";
+import { startPlaylistPlayback } from "./playlist-player.js";
+
+// Separate storage from favorites.json
+const playlistsFile = new URL("../../playlists.json", import.meta.url);
+
+// Each user's playlists are stored independently.
+const playlists = new Map();
+
+// Load playlists when the bot starts.
+if (fs.existsSync(playlistsFile)) {
+  try {
+    const data = JSON.parse(fs.readFileSync(playlistsFile, "utf8"));
+
+    for (const [userId, userPlaylists] of Object.entries(data)) {
+      playlists.set(userId, userPlaylists);
+    }
+  } catch (error) {
+    console.error("Failed to load playlists:", error);
+    throw error;
+  }
+}
+
+// Save all playlists to disk.
+function savePlaylists() {
+  const data = Object.fromEntries(playlists);
+  const temporaryFile = new URL(
+    "../../playlists.tmp.json",
+    import.meta.url
+  );
+
+  fs.writeFileSync(temporaryFile, JSON.stringify(data, null, 2));
+  fs.renameSync(temporaryFile, playlistsFile);
+}
+
+function getUserPlaylists(userId) {
+  return playlists.get(userId) || [];
+}
+
+function findPlaylist(userPlaylists, name) {
+  return userPlaylists.find(
+    (playlist) => playlist.name.toLowerCase() === name.toLowerCase()
+  );
+}
+
+function formatSong(song) {
+  // Support older songs saved as plain strings
+  if (typeof song === "string") {
+    return song;
+  }
+
+  return `${song.trackName} by ${song.artistName}`;
+}
+
+function makePlaylistEmbed(playlist) {
+  const songList = playlist.songs.length
+    ? playlist.songs
+        .map((song, index) => `**${index + 1}.** ${formatSong(song)}`)
+        .join("\n")
+    : "*This playlist is empty. Add some songs with /addtoplaylist!*";
+
+  const embed = new EmbedBuilder()
+    .setColor(0x1db954)
+    .setTitle(`🎵 ${playlist.name}`)
+    .setDescription(playlist.description || "No description provided.")
+    .addFields({
+      name: `🎧 Songs (${playlist.songs.length})`,
+      value: songList.slice(0, 4000),
+    });
+
+  return embed;
+}
+
+// Handles all playlist slash commands.
+export async function executePlaylistCommand(interaction) {
+  const command = interaction.commandName;
+  const userId = interaction.user.id;
+  const userPlaylists = getUserPlaylists(userId);
+
+  // PLAY PLAYLIST
+  if (command === "playplaylist") {
+    const name = interaction.options.getString("playlist").trim();
+    const playlist = findPlaylist(userPlaylists, name);
+
+    if (!playlist) {
+      return interaction.editReply(
+        `I couldn't find **${name}**. Use /viewplaylists to see your playlists.`
+      );
+    }
+
+    if (playlist.songs.length === 0) {
+      return interaction.editReply(
+        `**${playlist.name}** is empty. Add some songs first!`
+      );
+    }
+
+    return startPlaylistPlayback(interaction, playlist);
+  }
+
+  // CREATE PLAYLIST
+  if (command === "createplaylist") {
+    const name = interaction.options.getString("name").trim();
+    const description =
+      interaction.options.getString("description")?.trim() || "";
+
+    if (findPlaylist(userPlaylists, name)) {
+      return interaction.editReply(
+        `You already have a playlist named **${name}**.`
+      );
+    }
+
+    const playlist = {
+      name,
+      description,
+      songs: [],
+    };
+
+    userPlaylists.push(playlist);
+    playlists.set(userId, userPlaylists);
+
+    try {
+      savePlaylists();
+    } catch (error) {
+      userPlaylists.pop();
+      if (userPlaylists.length === 0) playlists.delete(userId);
+      console.error("Failed to create playlist:", error);
+      return interaction.editReply("I couldn't save your playlist. Please try again.");
+    }
+
+    return interaction.editReply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x1db954)
+          .setTitle("🎉 Playlist Created!")
+          .setDescription(`**${name}**\n${description || "No description provided."}`)
+          .addFields({ name: "Songs", value: "0 songs" }),
+      ],
+    });
+  }
+
+// VIEW ALL PLAYLISTS
+  if (command === "viewplaylists") {
+    if (userPlaylists.length === 0) {
+      return interaction.editReply(
+        "You haven't created any playlists yet. Try `/createplaylist`!"
+      );
+    }
+
+    const list = userPlaylists
+      .map(
+        (playlist, index) =>
+          `**${index + 1}. ${playlist.name}\n**` +
+          `${playlist.description || "No description"}\n` +
+          `🎵 ${playlist.songs.length} song(s)`
+      )
+      .join("\n\n");
+
+    const embed = new EmbedBuilder()
+      .setColor(0x1db954)
+      .setTitle("🎧 Your Playlist Collection")
+      .setDescription(list.slice(0, 4000))
+      .setFooter({
+        text: "\nUse /viewplaylist to open a playlist"
+      });
+
+    return interaction.editReply({ embeds: [embed] });
+  }
+
+  // ADD SONG TO PLAYLIST
+  if (command === "addtoplaylist") {
+    const name = interaction.options.getString("playlist").trim();
+    const song = interaction.options.getString("song").trim();
+    const playlist = findPlaylist(userPlaylists, name);
+
+    if (!playlist) {
+      return interaction.editReply(
+        `I couldn't find **${name}**. Use /viewplaylists to see your playlists.`
+      );
+    }
+
+    try {
+      // Search iTunes for the official song information
+      await interaction.editReply(
+        `🔎 Searching iTunes for **${song}**...`
+      );
+
+      const searchTerm = song.replace(/\s+by\s+/i, " ");
+      const track = await searchITunes(searchTerm);
+
+      if (!track) {
+        return interaction.editReply(
+          `I couldn't find **${song}** on iTunes. Try another search!`
+        );
+      }
+
+      // Create an official song object
+      const newSong = {
+        trackName: track.trackName,
+        artistName: track.artistName,
+        previewUrl: track.previewUrl || null,
+        artworkUrl: track.artworkUrl100 || null,
+        trackViewUrl: track.trackViewUrl || null,
+      };
+
+      // Check for duplicates using official song information
+      const alreadyExists = playlist.songs.some(
+        (existingSong) =>
+          formatSong(existingSong).toLowerCase() ===
+          formatSong(newSong).toLowerCase()
+      );
+
+      if (alreadyExists) {
+        return interaction.editReply(
+          `**${formatSong(newSong)}** is already in **${playlist.name}**.`
+        );
+      }
+
+      playlist.songs.push(newSong);
+
+      try {
+        savePlaylists();
+      } catch (error) {
+        playlist.songs.pop();
+        console.error("Failed to add song to playlist:", error);
+
+        return interaction.editReply(
+          "I couldn't save that change. Please try again."
+        );
+      }
+
+      return interaction.editReply(
+        `🎵 Added **${formatSong(newSong)}** to **${playlist.name}**!\n` +
+        `Your playlist now has **${playlist.songs.length} songs**.`
+      );
+
+    } catch (error) {
+      console.error("Playlist iTunes search error:", error);
+
+      return interaction.editReply(
+        "Sorry, I couldn't reach iTunes. Please try again."
+      );
+    }
+  }
+
+  // VIEW ONE PLAYLIST
+  if (command === "viewplaylist") {
+    const name = interaction.options.getString("playlist").trim();
+    const playlist = findPlaylist(userPlaylists, name);
+
+    if (!playlist) {
+      return interaction.editReply(
+        `I couldn't find **${name}**. Use /viewplaylists to see your playlists.`
+      );
+    }
+
+    return interaction.editReply({
+      embeds: [makePlaylistEmbed(playlist)],
+    });
+  }
+
+  // REMOVE SONG FROM PLAYLIST
+  if (command === "removefromplaylist") {
+    const name = interaction.options.getString("playlist").trim();
+    const number = interaction.options.getInteger("number");
+    const playlist = findPlaylist(userPlaylists, name);
+
+    if (!playlist) {
+      return interaction.editReply(`I couldn't find **${name}**.`);
+    }
+
+    if (number > playlist.songs.length) {
+      return interaction.editReply(
+        `That song number doesn't exist in **${playlist.name}**.`
+      );
+    }
+
+    const [removedSong] = playlist.songs.splice(number - 1, 1);
+
+    try {
+      savePlaylists();
+    } catch (error) {
+      playlist.songs.splice(number - 1, 0, removedSong);
+      console.error("Failed to remove song from playlist:", error);
+      return interaction.editReply("I couldn't save that change. Please try again.");
+    }
+
+    return interaction.editReply(
+      `Removed **${formatSong(removedSong)}** from **${playlist.name}**.`
+    );
+  }
+
+  // DELETE PLAYLIST
+  if (command === "deleteplaylist") {
+    const name = interaction.options.getString("playlist").trim();
+    const index = userPlaylists.findIndex(
+      (playlist) => playlist.name.toLowerCase() === name.toLowerCase()
+    );
+
+    if (index === -1) {
+      return interaction.editReply(`I couldn't find **${name}**.`);
+    }
+
+    const [deletedPlaylist] = userPlaylists.splice(index, 1);
+
+    if (userPlaylists.length === 0) {
+      playlists.delete(userId);
+    }
+
+    try {
+      savePlaylists();
+    } catch (error) {
+      userPlaylists.splice(index, 0, deletedPlaylist);
+      playlists.set(userId, userPlaylists);
+      console.error("Failed to delete playlist:", error);
+      return interaction.editReply("I couldn't delete that playlist. Please try again.");
+    }
+
+    return interaction.editReply(
+      `🗑️ Deleted playlist **${deletedPlaylist.name}**.`
+    );
+  }
+
+  // RENAME PLAYLIST / UPDATE DESCRIPTION
+  if (command === "renameplaylist") {
+    const oldName = interaction.options.getString("playlist").trim();
+    const newName = interaction.options.getString("new_name").trim();
+    const newDescription = interaction.options.getString("description");
+
+    const playlist = findPlaylist(userPlaylists, oldName);
+
+    if (!playlist) {
+      return interaction.editReply(`I couldn't find **${oldName}**.`);
+    }
+
+    const conflictingPlaylist = findPlaylist(userPlaylists, newName);
+
+    if (conflictingPlaylist && conflictingPlaylist !== playlist) {
+      return interaction.editReply(
+        `You already have a playlist named **${newName}**.`
+      );
+    }
+
+    const previousName = playlist.name;
+    const previousDescription = playlist.description;
+
+    playlist.name = newName;
+
+    if (newDescription !== null) {
+      playlist.description = newDescription.trim();
+    }
+
+    try {
+      savePlaylists();
+    } catch (error) {
+      playlist.name = previousName;
+      playlist.description = previousDescription;
+      console.error("Failed to update playlist:", error);
+      return interaction.editReply("I couldn't update that playlist. Please try again.");
+    }
+
+    return interaction.editReply(
+      `✏️ Updated playlist **${previousName}** to **${newName}**!`
+    );
+  }
+}

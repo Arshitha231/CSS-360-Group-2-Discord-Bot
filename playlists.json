@@ -1,0 +1,38 @@
+{
+  "699549094749667358": [
+    {
+      "name": "happy_songz",
+      "description": "happy songs to brighten the mood",
+      "songs": [
+        {
+          "trackName": "Hello",
+          "artistName": "Adele",
+          "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/10/7e/9d/107e9dc0-c13b-eace-2486-84a3c694b075/mzaf_6267923862748965591.plus.aac.p.m4a",
+          "artworkUrl": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/08/8c/24/088c2405-2e33-801b-5c38-e967f2c01e69/191404113974.png/100x100bb.jpg",
+          "trackViewUrl": "https://music.apple.com/us/album/hello/1544494115?i=1544494392&uo=4"
+        },
+        {
+          "trackName": "Hello (Last Name)",
+          "artistName": "EDYONTHEBEAT & Talia Perese",
+          "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/98/e3/d5/98e3d54b-044b-8780-08b9-7bf1d60551b8/mzaf_12428534976138579135.plus.aac.p.m4a",
+          "artworkUrl": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fd/c4/01/fdc40163-51c6-fa5c-c2a5-ddb15a2f2816/820200977229.jpg/100x100bb.jpg",
+          "trackViewUrl": "https://music.apple.com/us/album/hello-last-name/6764693580?i=6764693726&uo=4"
+        },
+        {
+          "trackName": "Perfect",
+          "artistName": "Ed Sheeran",
+          "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/c7/ba/bc/c7babc66-f598-aaa6-bcf6-307281795817/mzaf_16337361235117168274.plus.aac.p.m4a",
+          "artworkUrl": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/15/e6/e8/15e6e8a4-4190-6a8b-86c3-ab4a51b88288/190295851286.jpg/100x100bb.jpg",
+          "trackViewUrl": "https://music.apple.com/us/album/perfect/1193701079?i=1193701400&uo=4"
+        },
+        {
+          "trackName": "Perfect",
+          "artistName": "One Direction",
+          "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/f4/03/d0/f403d010-8a00-91bf-b319-b331d49d1094/mzaf_12207467144119246085.plus.aac.p.m4a",
+          "artworkUrl": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/45/ac/db/45acdb3d-1a85-52e3-43d5-195f8f58067d/mzm.qyfviqnb.jpg/100x100bb.jpg",
+          "trackViewUrl": "https://music.apple.com/us/album/perfect/1040170924?i=1040171617&uo=4"
+        }
+      ]
+    }
+  ]
+}
