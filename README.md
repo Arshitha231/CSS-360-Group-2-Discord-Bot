@@ -3,16 +3,19 @@
 # Music AI Discord Bot with Gemini
 
 Names: Jack Jiang, Suna, Tyler, Michael W, Arshitha
-# Sprint Release v2
+
+# Sprint Release v2.0.2
 
 ## Overview
-This release introduces AI integration and several music-related features to our Discord bot, enhancing user interaction, music discovery, and playback experiences.
+
+This release introduces Spotify playlist importing and AI-powered music queue generation, expanding the bot's music discovery, playlist management, and playback capabilities. It also improves command discoverability and project maintainability.
 
 ## New Features
 
 ### 1. AI Integration (Google Gemini API)
 - Integrated Google's Gemini API into the Discord bot.
 - Enabled users to interact with AI directly through Discord.
+- Used Gemini to understand natural-language requests and generate personalized music recommendations.
 
 ### 2. Manage Favorite Songs
 - Reply to one of the bot's song messages with `/saveFavorite` to save it.
@@ -25,36 +28,76 @@ This release introduces AI integration and several music-related features to our
 
 ### 3. Similar Song Recommendations (`/similar`)
 - Recommends songs similar to a user-provided song.
-- Helps users discover new music.
+- Helps users discover new music through AI-powered recommendations.
 
 ### 4. Song Preview Cards (`/song`)
 - Displays song preview cards with album cover art.
 - Provides song information in a visually appealing format.
+- Uses iTunes to retrieve song information and available audio previews.
 
 ### 5. Voice Channel Song Preview (`/play`)
-- Added a new voice channel song preview feature.
 - Allows users to listen to song previews directly in Discord voice channels.
-- Enhances the interactive music experience.
+- Uses available iTunes audio previews for playback.
+- Enhances the interactive music experience through Discord voice channels.
 
 ### 6. Guess the Song (`/guess`)
 - Choose a genre with buttons or `/guess <genre>`, then identify songs from audio clips.
-- Earn more points for guessing with fewer hints; use `/leaderboard` to view top scores.
+- Earn more points for guessing with fewer hints.
+- Use `/leaderboard` to view top scores.
+
+### 7. Spotify Playlist Import
+
+- Added the ability to import public Spotify playlists using their playlist URLs.
+- Retrieves song information from public Spotify playlists without requiring users to connect their Spotify accounts.
+- Converts imported Spotify playlists into savable playlists within the Discord bot.
+- Implements persistent JSON storage to preserve saved playlists after the bot restarts.
+- Provides a separate playlist management system from the existing favorite songs feature.
+
+### 8. AI-Powered Music Queue (`/aiplay`)
+
+- Generates music queues based on natural-language descriptions.
+- Uses Gemini AI to understand requested artists, genres, moods, and activities.
+- Allows users to specify how many songs they want in their queue.
+- Uses iTunes search to find matching songs and retrieve available audio previews.
+- Plays recommended songs sequentially in Discord voice channels.
+- Provides reaction controls for previous, pause/resume, skip, and stop.
+- Filters duplicate recommendations and handles songs without available audio previews.
+
+### 9. Slash Command Previews
+
+- Added command descriptions and input options to Discord's slash command interface.
+- Allows users to discover available commands by typing `/` in Discord.
+- Displays command descriptions and required or optional parameters before users execute commands.
 
 ## Improvements
+
 - Separated test data from actual user data to prevent automated tests from overwriting saved favorite songs.
 - Refactored `messageCreate.js` into a message router, separating command handling from the event entry point.
 - Organized text commands into individual modules in `src/commands/`, with shared Gemini API logic in `src/services/gemini.js`.
-- Kept feature-specific handlers such as favorites and the guessing game in separate files under `src/events/`; iTunes requests live alongside the commands and features that use them.
-- This structure makes each feature easier to maintain, test, and extend without growing one large message handler.
+- Kept feature-specific handlers in separate files under `src/events/`.
+- Improved playlist handling and playback management.
+- Updated slash command registration to include the new `/aiplay` command and its input options.
+- Removed unused variables and functions to improve code cleanliness and maintainability.
+- Improved the organization of project files to make future development and testing easier.
 
 ## Documentation
-- Updated README.md with new features and available commands.
-- Updated the GitHub project description to reflect the latest functionality.
-- Generated an updated SBOM using Syft in CycloneDX JSON format.
-- Published version 2.0.1 with updated release notes and SBOM.
+
+- Updated README.md with the latest features and available commands.
+- Updated project documentation to reflect the latest functionality.
+- Generated an updated Software Bill of Materials (SBOM) using Syft.
+- Exported the SBOM in CycloneDX JSON format (specification version 1.7).
+- Updated the SBOM to reflect the project's current dependencies.
+
+## Software Bill of Materials (SBOM)
+
+- Generated using Anchore Syft v1.57.2.
+- CycloneDX JSON format (specification version 1.7).
+- Identified 99 packages.
+- Included the updated SBOM as `sbom-v2.0.2.json`.
 
 ## Summary
-This sprint expanded our Discord bot with AI-powered conversations, favorite song management, personalized music recommendations, visual song previews, voice channel playback, and a song-guessing game with a leaderboard. It also improved maintainability by separating message routing, commands, services, and feature handlers into focused modules.
+
+This sprint expanded our Discord bot with AI-powered conversations, favorite song management, personalized music recommendations, visual song previews, voice channel playback, and a song-guessing game with a leaderboard. New Spotify playlist importing and AI-powered music queue generation features further enhance music discovery and playlist management. Slash command previews improve usability, while the updated SBOM and code organization support software supply-chain transparency and maintainability.
 
 --------------------------------------------------------------------------------------------------------
 
