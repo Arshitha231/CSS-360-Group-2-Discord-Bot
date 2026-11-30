@@ -11,17 +11,27 @@ const favoritesFile = new URL(
 
 // Load saved favorites if the JSON file exists
 if (fs.existsSync(favoritesFile)) {
-  try {
-    const data = fs.readFileSync(favoritesFile, "utf8");
-    const parsedData = JSON.parse(data);
+    try {
+        const data = fs.readFileSync(favoritesFile, "utf8");
+        const parsedData = JSON.parse(data);
 
-    for (const [userId, songs] of Object.entries(parsedData)) {
-      favorites.set(userId, songs);
-    }
-  } catch (error) {
+        for (const [userId, songs] of Object.entries(parsedData)) {
+            favorites.set(userId, songs);
+        }
+   } catch (error) {
     console.error("Failed to load favorite songs:", error);
-    throw error;
-  }
+
+    if (error instanceof SyntaxError) {
+        const backupFile = new URL(
+            `${favoritesFile.href}.corrupted-${Date.now()}.bak`
+        );
+
+        fs.renameSync(favoritesFile, backupFile);
+        console.log("Corrupted favorites file backed up.");
+    } else {
+        throw error;
+    }
+}
 }
 // Save updated favorites to the JSON file
 function saveFavorites() {
