@@ -20,6 +20,8 @@ This release introduces AI integration and several music-related features to our
 - Use `/viewFavorites` to see your numbered list.
 - Use `/removeFavorite <number>` to remove a song by its list number.
 - Use `/clearFavorites` to clear your list.
+- Favorite songs are stored in a JSON file and remain available after restarting the bot in the same environment.
+- Invalid favorites JSON files are automatically backed up, allowing the bot to continue working after successful recovery.
 
 ### 3. Similar Song Recommendations (`/similar`)
 - Recommends songs similar to a user-provided song.
@@ -39,6 +41,7 @@ This release introduces AI integration and several music-related features to our
 - Earn more points for guessing with fewer hints; use `/leaderboard` to view top scores.
 
 ## Improvements
+- Separated test data from actual user data to prevent automated tests from overwriting saved favorite songs.
 - Refactored `messageCreate.js` into a message router, separating command handling from the event entry point.
 - Organized text commands into individual modules in `src/commands/`, with shared Gemini API logic in `src/services/gemini.js`.
 - Kept feature-specific handlers such as favorites and the guessing game in separate files under `src/events/`; iTunes requests live alongside the commands and features that use them.
@@ -47,6 +50,8 @@ This release introduces AI integration and several music-related features to our
 ## Documentation
 - Updated README.md with new features and available commands.
 - Updated the GitHub project description to reflect the latest functionality.
+- Generated an updated SBOM using Syft in CycloneDX JSON format.
+- Published version 2.0.1 with updated release notes and SBOM.
 
 ## Summary
 This sprint expanded our Discord bot with AI-powered conversations, favorite song management, personalized music recommendations, visual song previews, voice channel playback, and a song-guessing game with a leaderboard. It also improved maintainability by separating message routing, commands, services, and feature handlers into focused modules.
