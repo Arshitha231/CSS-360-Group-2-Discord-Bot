@@ -52,6 +52,22 @@ This release introduces Spotify playlist importing and AI-powered music queue ge
 - Converts imported Spotify playlists into savable playlists within the Discord bot.
 - Implements persistent JSON storage to preserve saved playlists after the bot restarts.
 - Provides a separate playlist management system from the existing favorite songs feature.
+- List of available commands:
+    - `/createplaylist`: Creates a new playlist with a name and description.
+    - `/viewplaylists`: Displays the user's available playlists.
+    - `/viewplaylist`: Displays the songs and details of a selected playlist.
+    - `/addtoplaylist`: Adds a song to an existing playlist.
+    - `/removefromplaylist`: Removes a song from an existing playlist.
+    - `/deleteplaylist`: Deletes a selected playlist.
+    - `/renameplaylist`: Changes the name and/or description of an existing playlist.
+    - `/importspotify`: Imports songs from a publicly accessible Spotify playlist URL.
+    - `/playplaylist`: Starts playing a selected playlist in a voice channel.
+    - Reaction controls on the bot's playback message:
+      - ⏮️ Previous song
+      - ⏯️ Pause/Resume
+      - ⏭️ Skip song
+      - ⏹️ Stop playback
+
 
 ### 8. AI-Powered Music Queue (`/aiplay`)
 
@@ -64,6 +80,7 @@ This release introduces Spotify playlist importing and AI-powered music queue ge
 - Filters duplicate recommendations and handles songs without available audio previews.
 
 ### 9. Slash Command Previews
+<img width="905" height="464" alt="image" src="https://github.com/user-attachments/assets/fe5ae287-ae7f-45b8-afb1-a240b2d304a9" />
 
 - Added command descriptions and input options to Discord's slash command interface.
 - Allows users to discover available commands by typing `/` in Discord.
