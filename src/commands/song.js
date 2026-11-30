@@ -4,7 +4,7 @@
 import axios from "axios";
 import { EmbedBuilder } from "discord.js";
 
-const searchITunes = async (term) => {
+export const searchITunes = async (term) => {
   const response = await axios.get("https://itunes.apple.com/search", {
     params: {
       term,

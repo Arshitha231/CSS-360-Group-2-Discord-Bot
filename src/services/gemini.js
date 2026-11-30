@@ -1,8 +1,16 @@
 
-
-export async function askGemini(question) {
+export async function askGemini(question, options = {}) {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error("GEMINI_API_KEY is missing");
+  }
+
+  const generationConfig = {
+    maxOutputTokens: options.maxOutputTokens ?? 400,
+    temperature: 0.7,
+  };
+
+  if (options.responseMimeType) {
+    generationConfig.responseMimeType = options.responseMimeType;
   }
 
   const response = await fetch(
@@ -20,12 +28,9 @@ export async function askGemini(question) {
             parts: [{ text: question }],
           },
         ],
-        generationConfig: {
-          maxOutputTokens: 400,
-          temperature: 0.7,
-        },
+        generationConfig,
       }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(120000),
     }
   );
 
@@ -39,7 +44,7 @@ export async function askGemini(question) {
   const data = await response.json();
 
   const answer = data.candidates?.[0]?.content?.parts
-    ?.map((part) => part.text || "")
+    ?.map(part => part.text || "")
     .join("")
     .trim();
 
