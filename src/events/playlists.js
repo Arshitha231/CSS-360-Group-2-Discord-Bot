@@ -52,37 +52,6 @@ function findPlaylist(userPlaylists, name) {
   );
 }
 
-function parseTextSongList(text) {
-  // Supports entries such as:
-  // 1. "Closer" by The Chainsmokers feat. Halsey
-  // 2. "Stay" by Zedd and Alessia Cara
-  // 3. "It Ain't Me" by Kygo and Selena Gomez
-
-  const quotedMatches = [
-    ...text.matchAll(
-      /"([^"]+)"\s+by\s+(.+?)(?=\s*(?:\d+[.)]\s*)?"[^"]+"\s+by\s+|$)/gis
-    ),
-  ];
-
-  if (quotedMatches.length > 0) {
-    return quotedMatches.map((match) => {
-      const title = match[1].trim();
-      const artist = match[2]
-        .trim()
-        .replace(/[\s,;|]+$/, "");
-
-      return `${title} by ${artist}`;
-    }).filter(Boolean);
-  }
-
-  // Otherwise, accept one song per line, separated by semicolons or |.
-  return text
-    .split(/[\r\n;|]+/)
-    .map((line) =>
-      line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, "").trim()
-    )
-    .filter(Boolean);
-}
 
 function formatSong(song) {
   // Support older songs saved as plain strings

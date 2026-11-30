@@ -3,7 +3,6 @@ import { askGemini } from "../services/gemini.js";
 import { searchITunes } from "../commands/song.js";
 import { startPlaylistPlayback } from "./playlist-player.js";
 
-const MAX_SONGS = 50;
 
 function parseGeminiSongs(answer) {
   const cleaned = answer
