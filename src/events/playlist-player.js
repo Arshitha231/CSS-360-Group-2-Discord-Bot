@@ -1,9 +1,9 @@
-
 import axios from "axios";
 import {
   EmbedBuilder,
   PermissionFlagsBits,
 } from "discord.js";
+import { searchITunes } from "../commands/song.js";
 
 import {
   joinVoiceChannel,
@@ -86,10 +86,61 @@ function killFFmpeg(session) {
   session.ffmpeg = null;
 }
 
+
+// Looks up an imported Spotify song on iTunes and saves the result,
+// so each song is only ever searched once.
+async function lookupSong(session, song) {
+  try {
+    const match = await searchITunes(song.trackName + " by "+ song.artistName);
+    // for testing playlist song name in console
+    // console.log(song.trackName + " by "+ song.artistName);
+
+    if (match) {
+      song.previewUrl = match.previewUrl;
+      song.artworkUrl = match.artworkUrl100 || null;
+      song.trackViewUrl = match.trackViewUrl || null;
+    } else {
+      console.log(`No iTunes match for ${song.trackName} by ${song.artistName}`);
+    }
+
+    song.needsLookup = false;
+
+    try {
+      session.saveSongs?.();
+    } catch (error) {
+      console.error("Failed to save looked-up song:", error);
+    }
+  } catch (error) {
+    // iTunes unreachable or rate limited: leave needsLookup so it retries next time
+    console.error(`iTunes lookup failed for ${song.trackName}:`, error);
+  }
+}
+
+// Shares one lookup if the same song is requested twice (e.g. prefetch + play)
+function resolveSong(session, song) {
+  if (!song || song.previewUrl || !song.needsLookup) {
+    return Promise.resolve();
+  }
+
+  if (!session.lookups.has(song)) {
+    session.lookups.set(
+      song,
+      lookupSong(session, song).finally(() => session.lookups.delete(song))
+    );
+  }
+
+  return session.lookups.get(song);
+}
+
+
 async function startTrack(session, index) {
   if (session.stopped) return false;
 
   const track = session.songs[index];
+
+  await resolveSong(session, track);
+
+  if (session.stopped) return false;
 
   if (!track?.previewUrl) {
     console.log(`Skipping unavailable preview: ${track?.trackName}`);
@@ -155,6 +206,8 @@ async function startTrack(session, index) {
     );
 
     await updatePlayerMessage(session, "▶️ Now playing");
+
+    resolveSong(session, session.songs[index + 1]);
 
     return true;
   } catch (error) {
@@ -391,7 +444,13 @@ async function findLoungeChannel(guild) {
   );
 }
 
-export async function startPlaylistPlayback(interaction, playlist) {
+export async function startPlaylistPlayback(
+  interaction,
+  playlist,
+  { onSongUpdated, voiceChannel } = {} ) 
+  {
+
+
   const guild = interaction.guild;
 
   if (!guild) {
@@ -401,10 +460,10 @@ export async function startPlaylistPlayback(interaction, playlist) {
   }
 
   // Only songs with an iTunes preview can be played.
-  const playableSongs = playlist.songs.filter(
+    const playableSongs = playlist.songs.filter(
     (song) =>
       typeof song === "object" &&
-      song.previewUrl
+      (song.previewUrl || song.needsLookup)
   );
 
   const skippedSongs = playlist.songs.length - playableSongs.length;
@@ -426,7 +485,7 @@ export async function startPlaylistPlayback(interaction, playlist) {
   let channel;
 
   try {
-    channel = await findLoungeChannel(guild);
+    channel = voiceChannel || await findLoungeChannel(guild);
   } catch (error) {
     console.error("Failed to find Lounge channel:", error);
 
@@ -482,6 +541,9 @@ export async function startPlaylistPlayback(interaction, playlist) {
       isAdvancing: false,
       isTrackPlaying: false,
       manualChange: false,
+      saveSongs: onSongUpdated,
+      lookups: new Map(),
+
     };
 
     sessions.set(guild.id, session);

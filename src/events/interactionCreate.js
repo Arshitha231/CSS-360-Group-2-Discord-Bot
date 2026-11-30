@@ -5,6 +5,7 @@ import guessGame from "./guess-game.js";
 import { favorites } from "./favorite-song.js";
 import { EmbedBuilder } from "discord.js";
 import { executePlaylistCommand } from "./playlists.js";
+import { executeAIPlay } from "./aiplay.js";
 
 // Use the same JSON file as favorite-song.js
 const favoritesFile = new URL(
@@ -77,6 +78,12 @@ const event = {
     try {
       await interaction.deferReply();
 
+
+      // AI DJ
+      if (commandName === "aiplay") {
+        await executeAIPlay(interaction);
+        return;
+      }
         
       // PLAYLIST COMMANDS
         const playlistCommands = [
@@ -88,6 +95,7 @@ const event = {
         "deleteplaylist",
         "renameplaylist",
         "playplaylist",
+        "importspotify",
         ];
 
         if (playlistCommands.includes(commandName)) {

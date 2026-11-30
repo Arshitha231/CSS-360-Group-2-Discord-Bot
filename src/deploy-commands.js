@@ -29,6 +29,22 @@ const commands = [
         .setRequired(true)
     ),
 
+    new SlashCommandBuilder()
+    .setName("aiplay")
+    .setDescription("Let Gemini DJ music for you")
+    .addStringOption(option =>
+      option.setName("prompt")
+        .setDescription("Mood, artist, genre, or music preference")
+        .setRequired(true)
+    )
+    .addIntegerOption(option =>
+      option.setName("count")
+        .setDescription("Number of songs (1-50)")
+        .setRequired(true)
+        .setMinValue(1)
+        .setMaxValue(50)
+    ),
+
   new SlashCommandBuilder()
     .setName("song")
     .setDescription("Search for a song")
@@ -142,6 +158,16 @@ const commands = [
       option.setName("playlist")
         .setDescription("Name of the playlist")
         .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName("importspotify")
+    .setDescription("Import a public Spotify playlist")
+    .addStringOption((option) =>
+        option.setName("url").setDescription("Spotify playlist link").setRequired(true)
+    )
+    .addStringOption((option) =>
+        option.setName("name").setDescription("Name for the playlist (defaults to Spotify's name)")
     ),
 
   new SlashCommandBuilder()

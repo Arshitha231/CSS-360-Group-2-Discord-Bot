@@ -1,11 +1,17 @@
-
 import fs from "node:fs";
 import { EmbedBuilder } from "discord.js";
 import { searchITunes } from "../commands/song.js";
 import { startPlaylistPlayback } from "./playlist-player.js";
+import {
+  parseSpotifyPlaylistId,
+  fetchSpotifyPlaylist,
+} from "./spotify-import.js";
 
 // Separate storage from favorites.json
 const playlistsFile = new URL("../../playlists.json", import.meta.url);
+
+// Spotify import settings
+const MAX_IMPORT_SONGS = 100;
 
 // Each user's playlists are stored independently.
 const playlists = new Map();
@@ -46,6 +52,38 @@ function findPlaylist(userPlaylists, name) {
   );
 }
 
+function parseTextSongList(text) {
+  // Supports entries such as:
+  // 1. "Closer" by The Chainsmokers feat. Halsey
+  // 2. "Stay" by Zedd and Alessia Cara
+  // 3. "It Ain't Me" by Kygo and Selena Gomez
+
+  const quotedMatches = [
+    ...text.matchAll(
+      /"([^"]+)"\s+by\s+(.+?)(?=\s*(?:\d+[.)]\s*)?"[^"]+"\s+by\s+|$)/gis
+    ),
+  ];
+
+  if (quotedMatches.length > 0) {
+    return quotedMatches.map((match) => {
+      const title = match[1].trim();
+      const artist = match[2]
+        .trim()
+        .replace(/[\s,;|]+$/, "");
+
+      return `${title} by ${artist}`;
+    }).filter(Boolean);
+  }
+
+  // Otherwise, accept one song per line, separated by semicolons or |.
+  return text
+    .split(/[\r\n;|]+/)
+    .map((line) =>
+      line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, "").trim()
+    )
+    .filter(Boolean);
+}
+
 function formatSong(song) {
   // Support older songs saved as plain strings
   if (typeof song === "string") {
@@ -62,16 +100,23 @@ function makePlaylistEmbed(playlist) {
         .join("\n")
     : "*This playlist is empty. Add some songs with /addtoplaylist!*";
 
-  const embed = new EmbedBuilder()
+  const header = `${playlist.description || "No description provided."}\n\n` +
+    `**🎧 Songs (${playlist.songs.length})**\n`;
+
+  // Song list goes in the description (4096 char limit).
+  // Embed fields only allow 1024 characters, which big imported playlists exceed.
+  let body = songList;
+  const maxBody = 4000 - header.length;
+
+  if (body.length > maxBody) {
+    body = body.slice(0, maxBody);
+    body = body.slice(0, body.lastIndexOf("\n")) + "\n*...and more*";
+  }
+
+  return new EmbedBuilder()
     .setColor(0x1db954)
     .setTitle(`🎵 ${playlist.name}`)
-    .setDescription(playlist.description || "No description provided.")
-    .addFields({
-      name: `🎧 Songs (${playlist.songs.length})`,
-      value: songList.slice(0, 4000),
-    });
-
-  return embed;
+    .setDescription(header + body);
 }
 
 // Handles all playlist slash commands.
@@ -79,6 +124,117 @@ export async function executePlaylistCommand(interaction) {
   const command = interaction.commandName;
   const userId = interaction.user.id;
   const userPlaylists = getUserPlaylists(userId);
+
+  // IMPORT SPOTIFY PLAYLIST
+  if (command === "importspotify") {
+    const url = interaction.options.getString("url").trim();
+    const customName = interaction.options.getString("name")?.trim();
+    const playlistId = parseSpotifyPlaylistId(url);
+
+    if (!playlistId) {
+      return interaction.editReply(
+        "That doesn't look like a Spotify playlist link. " +
+        "It should look like `https://open.spotify.com/playlist/...`"
+      );
+    }
+
+    let spotifyPlaylist;
+
+    try {
+      spotifyPlaylist = await fetchSpotifyPlaylist(playlistId);
+    } catch (error) {
+      console.error("Spotify import error:", error);
+
+      if (error.message === "PLAYLIST_NOT_FOUND") {
+        return interaction.editReply(
+          "I couldn't find that playlist. Make sure it's **public** on Spotify."
+        );
+      }
+
+      return interaction.editReply(
+        "I couldn't read that Spotify playlist. Please try again later."
+      );
+    }
+
+    if (spotifyPlaylist.tracks.length === 0) {
+      return interaction.editReply(
+        `**${spotifyPlaylist.name}** doesn't have any songs I can import.`
+      );
+    }
+
+    const name = customName || spotifyPlaylist.name;
+
+    if (findPlaylist(userPlaylists, name)) {
+      return interaction.editReply(
+        `You already have a playlist named **${name}**. ` +
+        "Run the command again with the `name` option to pick a different name."
+      );
+    }
+
+    // Save title + artist only. The player finds each song on iTunes
+    // right before it plays, so importing is instant.
+    const seen = new Set();
+    const songs = [];
+
+    for (const track of spotifyPlaylist.tracks.slice(0, MAX_IMPORT_SONGS)) {
+      const key = `${track.title} by ${track.artist}`.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      songs.push({
+        trackName: track.title,
+        artistName: track.artist,
+        albumName: null, // filled in from iTunes when the song first plays
+        previewUrl: null,
+        artworkUrl: null,
+        trackViewUrl: null,
+        needsLookup: true,
+      });
+    }
+
+    // Someone may have created a playlist with this name while we were importing
+    if (findPlaylist(userPlaylists, name)) {
+      return interaction.editReply(
+        `You already have a playlist named **${name}**. Try again with a different \`name\`.`
+      );
+    }
+
+    const playlist = {
+      name,
+      description: spotifyPlaylist.owner
+        ? `Imported from Spotify (by ${spotifyPlaylist.owner})`
+        : "Imported from Spotify",
+      songs,
+    };
+
+    userPlaylists.push(playlist);
+    playlists.set(userId, userPlaylists);
+
+    try {
+      savePlaylists();
+    } catch (error) {
+      userPlaylists.pop();
+      if (userPlaylists.length === 0) playlists.delete(userId);
+      console.error("Failed to save imported playlist:", error);
+      return interaction.editReply("I couldn't save your playlist. Please try again.");
+    }
+
+    let summary = `✅ Imported **${songs.length}** songs into **${name}**!`;
+
+    if (spotifyPlaylist.tracks.length > MAX_IMPORT_SONGS) {
+      summary += `\nOnly the first ${MAX_IMPORT_SONGS} songs were imported.`;
+    }
+
+    return interaction.editReply({
+      content: summary.slice(0, 2000),
+      embeds: [makePlaylistEmbed(playlist)],
+    });
+  }
+
+
+
+  
+
 
   // PLAY PLAYLIST
   if (command === "playplaylist") {
@@ -97,7 +253,9 @@ export async function executePlaylistCommand(interaction) {
       );
     }
 
-    return startPlaylistPlayback(interaction, playlist);
+    return startPlaylistPlayback(interaction, playlist, {
+      onSongUpdated: savePlaylists,
+    });
   }
 
   // CREATE PLAYLIST
@@ -141,7 +299,7 @@ export async function executePlaylistCommand(interaction) {
     });
   }
 
-// VIEW ALL PLAYLISTS
+  // VIEW ALL PLAYLISTS
   if (command === "viewplaylists") {
     if (userPlaylists.length === 0) {
       return interaction.editReply(
@@ -200,6 +358,7 @@ export async function executePlaylistCommand(interaction) {
       const newSong = {
         trackName: track.trackName,
         artistName: track.artistName,
+        albumName: track.collectionName || null,
         previewUrl: track.previewUrl || null,
         artworkUrl: track.artworkUrl100 || null,
         trackViewUrl: track.trackViewUrl || null,
