@@ -13,6 +13,11 @@ import event, {
   scores,
   activeGames,
   lastPlayed,
+  isArtistGuess,
+  displayTitle,
+  yearHint,
+  pickLetters,
+  letterHint,
   SOLO,
   GROUP,
 } from "../src/events/guess-game.js";
@@ -197,6 +202,8 @@ test("/guess shows the rules and mode buttons, and cancels if nobody picks", asy
   const first = message.replies[0];
   assert.match(first.embeds[0].data.title, /How to play/);
   assert.match(first.embeds[0].data.description, /2 guesses per round/);
+  assert.match(first.embeds[0].data.description, /6 \/ 4 \/ 2/); // title points per round
+  assert.match(first.embeds[0].data.description, /artist in round 1 or 2 for bonus points \(3 \/ 2\)/);
   assert.match(first.content, /How do you want to play/);
   assert.equal(first.components[0].components.length, 2); // Solo + With others
 
@@ -287,12 +294,13 @@ test("download refuses anything that isn't an https link", async () => {
 
 // ----- Collecting guesses during a round -----
 
-
-const TITLE = "Blinding Lights";
+const TRACK = { trackName: "Blinding Lights", artistName: "The Weeknd" };
+const NO_BONUS = { artistPoints: 0 }; // a round without an artist bonus (like round 3)
+const BONUS = { artistPoints: 3 }; // a round with an artist bonus (like round 1)
 
 test("the first correct guess wins, and later guesses are ignored", async () => {
   const channel = fakeChannel();
-  const round = collectGuesses(channel, { starterId: "a", mode: GROUP }, TITLE, 1000);
+  const round = collectGuesses(channel, { starterId: "a", mode: GROUP }, TRACK, NO_BONUS, 1000);
 
   const wrong = chat("b", "levitating");
   const first = chat("a", "blinding lights");
@@ -312,7 +320,7 @@ test("the first correct guess wins, and later guesses are ignored", async () => 
 
 test("a third guess gets 🚫 and doesn't count, even if it's right", async () => {
   const channel = fakeChannel();
-  const round = collectGuesses(channel, { starterId: "a", mode: GROUP }, TITLE, 50);
+  const round = collectGuesses(channel, { starterId: "a", mode: GROUP }, TRACK, NO_BONUS, 50);
 
   const guesses = [chat("b", "one"), chat("b", "two"), chat("b", "blinding lights")];
   guesses.forEach((g) => channel.collector.send(g));
@@ -326,7 +334,7 @@ test("a third guess gets 🚫 and doesn't count, even if it's right", async () =
 
 test("with others: one player running out doesn't end the round for everyone", async () => {
   const channel = fakeChannel();
-  const round = collectGuesses(channel, { starterId: "a", mode: GROUP }, TITLE, 1000);
+  const round = collectGuesses(channel, { starterId: "a", mode: GROUP }, TRACK, NO_BONUS, 1000);
 
   channel.collector.send(chat("a", "wrong one"));
   channel.collector.send(chat("a", "wrong two")); // "a" is out of guesses
@@ -339,7 +347,7 @@ test("with others: one player running out doesn't end the round for everyone", a
 
 test("solo: other people are ignored, and 2 wrong guesses end the round", async () => {
   const channel = fakeChannel();
-  const round = collectGuesses(channel, { starterId: "a", mode: SOLO }, TITLE, 1000);
+  const round = collectGuesses(channel, { starterId: "a", mode: SOLO }, TRACK, NO_BONUS, 1000);
 
   const stranger = chat("b", "blinding lights");
   channel.collector.send(stranger); // not their game
@@ -355,7 +363,7 @@ test("solo: other people are ignored, and 2 wrong guesses end the round", async 
 
 test("commands and bot messages don't use up guesses", async () => {
   const channel = fakeChannel();
-  const round = collectGuesses(channel, { starterId: "a", mode: GROUP }, TITLE, 1000);
+  const round = collectGuesses(channel, { starterId: "a", mode: GROUP }, TRACK, NO_BONUS, 1000);
 
   channel.collector.send(chat("a", "/song hello"));
   channel.collector.send(chat("bot", "blinding lights", { bot: true }));
@@ -370,7 +378,7 @@ test("commands and bot messages don't use up guesses", async () => {
 test("the round ends when time runs out, and late guesses are ignored", async () => {
   const channel = fakeChannel();
   const { winner, reason } = await collectGuesses(
-    channel, { starterId: "a", mode: GROUP }, TITLE, 20
+    channel, { starterId: "a", mode: GROUP }, TRACK, NO_BONUS, 20
   );
   assert.equal(winner, null);
   assert.equal(reason, "time");
@@ -379,6 +387,140 @@ test("the round ends when time runs out, and late guesses are ignored", async ()
   channel.collector.send(late);
   await nextTick();
   assert.deepEqual(late.reactions, []); // no misleading ✅
+});
+
+test("naming the artist gives bonus points and 🎤, and the round keeps going", async () => {
+  const channel = fakeChannel();
+  const game = { starterId: "a", mode: GROUP, artistWinner: null };
+  const round = collectGuesses(channel, game, TRACK, BONUS, 1000);
+
+  const artist = chat("b", "the weeknd");
+  const title = chat("a", "blinding lights");
+  channel.collector.send(artist);
+  channel.collector.send(title); // the title can still be won after the artist
+
+  const { winner } = await round;
+  await nextTick();
+  assert.deepEqual(artist.reactions, ["🎤"]);
+  assert.deepEqual(game.artistWinner, { userId: "b", points: 3 });
+  assert.equal(scores.get("b"), 3);
+  assert.equal(winner, title);
+});
+
+test("only the first person to name the artist gets the bonus", async () => {
+  const channel = fakeChannel();
+  const game = { starterId: "a", mode: GROUP, artistWinner: null };
+  const round = collectGuesses(channel, game, TRACK, BONUS, 50);
+
+  const first = chat("a", "The Weeknd");
+  const copycat = chat("b", "the weeknd");
+  channel.collector.send(first);
+  channel.collector.send(copycat);
+
+  await round;
+  await nextTick();
+  assert.deepEqual(copycat.reactions, ["❌"]);
+  assert.equal(scores.get("a"), 3);
+  assert.equal(scores.has("b"), false);
+});
+
+test("naming the artist in round 3 earns nothing", async () => {
+  const channel = fakeChannel();
+  const game = { starterId: "a", mode: GROUP, artistWinner: null };
+  const round = collectGuesses(channel, game, TRACK, NO_BONUS, 50);
+
+  const artist = chat("a", "the weeknd");
+  channel.collector.send(artist);
+
+  await round;
+  await nextTick();
+  assert.deepEqual(artist.reactions, ["❌"]);
+  assert.equal(game.artistWinner, null);
+  assert.equal(scores.size, 0);
+});
+
+test("an artist guess uses up one of your 2 guesses", async () => {
+  const channel = fakeChannel();
+  const game = { starterId: "a", mode: GROUP, artistWinner: null };
+  const round = collectGuesses(channel, game, TRACK, BONUS, 50);
+
+  const guesses = [chat("a", "the weeknd"), chat("a", "wrong"), chat("a", "blinding lights")];
+  guesses.forEach((g) => channel.collector.send(g));
+
+  const { winner } = await round;
+  await nextTick();
+  assert.equal(winner, null); // the 3rd guess didn't count
+  assert.deepEqual(guesses.map((g) => g.reactions[0]), ["🎤", "❌", "🚫"]);
+});
+
+test("isArtistGuess accepts the artist, or any one of several", () => {
+  assert.equal(isArtistGuess("the weeknd", "The Weeknd"), true);
+  assert.equal(isArtistGuess("Dua Lipa", "Calvin Harris & Dua Lipa"), true);
+  assert.equal(isArtistGuess("calvin harris & dua lipa", "Calvin Harris & Dua Lipa"), true);
+  assert.equal(isArtistGuess("Bruno Mars", "Lady Gaga, Bruno Mars"), true);
+  assert.equal(isArtistGuess("calvin", "Calvin Harris"), false); // part of a name doesn't count
+  assert.equal(isArtistGuess("anything", undefined), false);
+});
+
+// ----- Hints -----
+
+// Fake "random" numbers that are the same on every test run.
+function seededRandom(seed) {
+  let value = seed;
+  return () => {
+    value = (value * 1103515245 + 12345) % 2147483648;
+    return value / 2147483648;
+  };
+}
+
+test("displayTitle drops the extras players don't need to type", () => {
+  assert.equal(displayTitle("Levitating (feat. DaBaby)"), "Levitating");
+  assert.equal(displayTitle("Here Comes the Sun - Remastered 2019"), "Here Comes the Sun");
+  assert.equal(displayTitle("Don't Stop Me Now"), "Don't Stop Me Now");
+});
+
+test("yearHint shows the year and the word count", () => {
+  assert.equal(yearHint({ trackName: "Blinding Lights", releaseDate: "2019-11-29T08:00:00Z" }), "📅 2019 · 2 words");
+  assert.equal(yearHint({ trackName: "Hello (Live)", releaseDate: "2015-10-23T07:00:00Z" }), "📅 2015 · 1 word");
+  assert.equal(yearHint({ trackName: "Hello" }), "1 word"); // no year from iTunes
+});
+
+test("letterHint hides letters but shows spaces, numbers and punctuation", () => {
+  assert.equal(letterHint("Hey Jude", new Set()), "_ _ _   _ _ _ _");
+  assert.equal(letterHint("Hey Jude", new Set([0, 4])), "H _ _   J _ _ _");
+  assert.match(letterHint("Don't Stop", new Set()), /^_ _ _ ' _ /);
+  assert.equal(letterHint("22", new Set()), "2 2");
+  assert.equal(letterHint("Rock `n", new Set()), "_ _ _ _   ' _"); // a backtick would break the code block
+});
+
+test("pickLetters never shows more than a third of any word", () => {
+  const titles = ["Blinding Lights", "Don't Stop Me Now", "Bohemian Rhapsody", "Hey Jude", "다이너마이트"];
+  for (const title of titles) {
+    for (let seed = 1; seed <= 50; seed++) {
+      const shown = pickLetters(title, 0.9, new Set(), seededRandom(seed)); // ask for way too many
+      for (const word of letterHint(title, shown).split("   ")) {
+        const letters = word.split(" ").filter((c) => c === "_" || /\p{L}/u.test(c));
+        const visible = letters.filter((c) => c !== "_").length;
+        assert.ok(visible <= Math.floor(letters.length / 3), `${title}: "${word}" shows too much`);
+      }
+    }
+  }
+});
+
+test("round 3 keeps round 2's letters and adds more", () => {
+  for (let seed = 1; seed <= 50; seed++) {
+    const random = seededRandom(seed);
+    const round2 = pickLetters("Blinding Lights", 0.15, new Set(), random);
+    const round3 = pickLetters("Blinding Lights", 0.3, round2, random);
+    assert.equal(round2.size, 2); // 15% of 14 letters
+    assert.equal(round3.size, 4); // 30% of 14 letters
+    for (const position of round2) assert.ok(round3.has(position));
+  }
+});
+
+test("pickLetters shows at least 1 letter, but never gives away short words", () => {
+  assert.equal(pickLetters("Hey", 0.15).size, 1); // 15% of 3 letters rounds down to 0, so 1
+  assert.equal(pickLetters("Up", 0.3).size, 0); // a third of 2 letters is 0
 });
 
 // ----- Leaderboard -----

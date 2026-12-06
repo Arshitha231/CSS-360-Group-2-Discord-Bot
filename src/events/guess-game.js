@@ -7,11 +7,13 @@
 //    - a genre:      Pop, Rock, ... or "Surprise me"
 //    (They can skip the buttons by typing it: "/guess solo rock".)
 // 2. There are 3 rounds. Each round gives a bigger hint:
-//      Round 1: 10 seconds of the song                              -> 3 points
-//      Round 2: 20 seconds + a blurred album cover                  -> 2 points
-//      Round 3: 30 seconds + the blurred cover + the artist's name  -> 1 point
+//      Round 1: 10 seconds (from a random spot) + release year + word count   -> 6 points
+//      Round 2: 20 seconds + blurred cover + a few letters of the title       -> 4 points
+//      Round 3: 30 seconds + blurred cover + more letters + the artist's name -> 2 points
 // 3. Each player gets 2 guesses per round. The FIRST correct title wins the points.
-//    The bot reacts to every guess: ✅ right, ❌ wrong, 🚫 out of guesses this round.
+//    Naming the artist in rounds 1-2 earns bonus points (first person only),
+//    and the game keeps going for the title.
+//    The bot reacts to every guess: ✅ title, 🎤 artist, ❌ wrong, 🚫 out of guesses.
 // 4. If nobody gets it after round 3, the bot reveals the answer.
 //
 // WHAT IT USES
@@ -22,9 +24,9 @@
 // HOW THE CODE IS ORGANIZED (top to bottom)
 // 1. Settings           - rounds, timers, genres, modes, and spam limits
 // 2. Game memory        - which games are running, and everyone's scores
-// 3. Checking guesses   - deciding if a guess matches the title
+// 3. Checking guesses   - deciding if a guess matches the title or artist
 // 4. Setting up a game  - the rules card, and the mode and genre buttons
-// 5. Making the hints   - picking a song, cutting audio, blurring the cover
+// 5. Making the hints   - picking a song, cutting audio, blurring the cover, letter hints
 // 6. Collecting guesses - listening to the chat during one round
 // 7. The game itself    - playing the 3 rounds
 // 8. The leaderboard    - showing the top scores
@@ -47,13 +49,25 @@ import {
 // ==================================================
 
 // One entry per round. To change the game (more rounds, longer clips,
-// different points), you only need to edit this list.
+// different points, more letters), you only need to edit this list.
 // The rules card is built from these numbers, so it updates by itself.
+//   seconds        - how long the clip is
+//   points         - points for the title
+//   artistPoints   - bonus for naming the artist (0 = no bonus this round)
+//   randomStart    - start the clip at a random spot instead of the beginning
+//   showYear       - show the release year and how many words the title has
+//   lettersShown   - share of the title's letters to show (0.15 = about 15%)
+//   showCover      - show the blurred album cover
+//   showArtist     - show the artist's name
 const ROUNDS = [
-  { seconds: 10, points: 3, showCover: false, showArtist: false }, // round 1
-  { seconds: 20, points: 2, showCover: true, showArtist: false }, // round 2
-  { seconds: 30, points: 1, showCover: true, showArtist: true }, // round 3
+  { seconds: 10, points: 6, artistPoints: 3, randomStart: true, showYear: true, lettersShown: 0, showCover: false, showArtist: false },
+  { seconds: 20, points: 4, artistPoints: 2, randomStart: false, showYear: false, lettersShown: 0.15, showCover: true, showArtist: false },
+  { seconds: 30, points: 2, artistPoints: 0, randomStart: false, showYear: false, lettersShown: 0.3, showCover: true, showArtist: true },
 ];
+
+// iTunes previews are 30 seconds long. Used to pick a random start
+// that still leaves room for the whole clip.
+const PREVIEW_SECONDS = 30;
 
 // How many guesses each player gets in each round.
 const GUESSES_PER_ROUND = 2;
@@ -96,8 +110,10 @@ const COOLDOWN_MS = 5_000; // a player must wait 5 seconds between games
 // ==================================================
 
 // The games that are running, one per channel.
-// Example: Map { "channel-123" => { starterId: "user-456", mode: "group" } }
+// Example: Map { "channel-123" => { starterId: "user-456", mode: "group", ... } }
 // "mode" is null until the starter picks Solo or With others.
+// "artistWinner" is who named the artist (null until someone does).
+// "lettersShown" is which letters of the title the hints have shown so far.
 const activeGames = new Map();
 
 // Each player's total points.
@@ -136,6 +152,21 @@ export function isCorrectGuess(guess, title) {
   if (!answer) return false;
 
   return normalizeTitle(guess) === answer;
+}
+
+// Returns true if the guess names the artist. For songs with several artists
+// ("Calvin Harris & Dua Lipa"), naming any one of them counts.
+export function isArtistGuess(guess, artistName) {
+  if (!artistName) return false;
+
+  // The full name, plus each name split on ",", "&", "feat." and "ft."
+  const names = [artistName, ...artistName.split(/,|&|\bfeat\.?|\bft\.?/i)];
+  const cleanGuess = normalizeTitle(guess);
+
+  return names.some((name) => {
+    const cleanName = normalizeTitle(name);
+    return cleanName !== "" && cleanName === cleanGuess;
+  });
 }
 
 // Returns true if this message counts as a guess in the game running
@@ -206,6 +237,11 @@ export function parseGuessCommand(text) {
 function rulesCard(game, genre) {
   const points = ROUNDS.map((round) => round.points).join(" / ");
 
+  // The rounds with an artist bonus, e.g. "1 or 2" and "3 / 2".
+  const bonusRounds = ROUNDS.filter((round) => round.artistPoints > 0);
+  const bonusRoundNumbers = bonusRounds.map((round) => ROUNDS.indexOf(round) + 1).join(" or ");
+  const bonusPoints = bonusRounds.map((round) => round.artistPoints).join(" / ");
+
   const card = new EmbedBuilder()
     .setColor(0x5865f2) // Discord blue
     .setTitle("🎵 Guess the Song: How to play")
@@ -214,8 +250,13 @@ function rulesCard(game, genre) {
         "• Listen to the clip and type the song title in chat",
         `• ${ROUNDS.length} rounds, and each one gives a bigger hint`,
         `• ${GUESSES_PER_ROUND} guesses per round. Faster = more points (${points})`,
-        "• Reactions: ✅ right · ❌ wrong · 🚫 out of guesses",
-      ].join("\n")
+        bonusRounds.length > 0
+          ? `• Name the artist in round ${bonusRoundNumbers} for bonus points (${bonusPoints}). First person only!`
+          : null,
+        "• Reactions: ✅ title · 🎤 artist · ❌ wrong · 🚫 out of guesses",
+      ]
+        .filter(Boolean) // drop the artist line if no round has a bonus
+        .join("\n")
     );
 
   // Once a choice is made, show it on the card.
@@ -453,10 +494,11 @@ function runFfmpeg(input, args) {
   });
 }
 
-// Returns the first `seconds` of the song preview as an mp3.
+// Returns `seconds` of the song preview as an mp3, starting at `startAt` seconds.
 // (mp3 is used because Discord can play it right in the chat.)
-export function makeClip(audio, seconds) {
+export function makeClip(audio, seconds, startAt = 0) {
   return runFfmpeg(audio, [
+    "-ss", String(startAt), // skip to this point
     "-t", String(seconds), // only keep this many seconds
     "-vn", // ignore any video/artwork inside the audio file
     "-map_metadata", "-1", // remove hidden file info, which could reveal the song title
@@ -475,13 +517,100 @@ export function makeBlurredCover(image) {
   ]);
 }
 
+// The title the way the hints show it: without "(feat. X)", "[Live]"
+// or " - Remastered", which players don't need to type.
+export function displayTitle(title) {
+  return title
+    .replace(/\(.*?\)|\[.*?\]/g, "") // remove anything in brackets
+    .replace(/\s-\s.*$/, "") // remove endings like " - Remastered 2011"
+    .replace(/\s+/g, " ") // turn double spaces into single spaces
+    .trim();
+}
 
-// Sends one round's hints: the audio clip, plus the cover and artist when it's time.
+// True for a letter in any language ("a", "é", "다"). Numbers and punctuation are not letters.
+function isLetter(char) {
+  return /\p{L}/u.test(char);
+}
+
+// "📅 2019 · 2 words" (the year is left out if iTunes doesn't have one).
+export function yearHint(track) {
+  const words = displayTitle(track.trackName).split(" ").length;
+  const wordText = `${words} word${words === 1 ? "" : "s"}`;
+  const year = (track.releaseDate || "").slice(0, 4); // "2019-11-29T08:00:00Z" -> "2019"
+  return /^\d{4}$/.test(year) ? `📅 ${year} · ${wordText}` : wordText;
+}
+
+// Picks which letters of the title to show, ADDING to the ones shown before,
+// so round 3 keeps round 2's letters. Returns the positions as a Set.
+//   fraction     - how much of the title to show (0.15 = about 15%)
+//   alreadyShown - the letters shown in earlier rounds
+//   random       - where random numbers come from (tests pass their own)
+// Rules: never more than a third of any word (so words under 3 letters
+// stay hidden), and at least 1 letter when the title allows it.
+export function pickLetters(title, fraction, alreadyShown = new Set(), random = Math.random) {
+  const chars = Array.from(displayTitle(title)); // Array.from splits other languages safely
+  const shown = new Set(alreadyShown);
+
+  // Group the letter positions by word: "Hey Jude" -> [[0, 1, 2], [4, 5, 6, 7]]
+  const words = [];
+  let word = [];
+  chars.forEach((char, position) => {
+    if (char === " ") {
+      if (word.length > 0) words.push(word);
+      word = [];
+    } else if (isLetter(char)) {
+      word.push(position);
+    }
+  });
+  if (word.length > 0) words.push(word);
+
+  const totalLetters = words.reduce((sum, w) => sum + w.length, 0);
+  const target = Math.max(1, Math.round(totalLetters * fraction));
+  const limit = (w) => Math.floor(w.length / 3); // a third of the word, rounded down
+  const shownIn = (w) => w.filter((position) => shown.has(position)).length;
+
+  // Keep adding one random letter until we reach the target
+  // or every word is at its limit.
+  while (shown.size < target) {
+    const choices = words
+      .filter((w) => shownIn(w) < limit(w))
+      .flatMap((w) => w.filter((position) => !shown.has(position)));
+    if (choices.length === 0) break;
+    shown.add(choices[Math.floor(random() * choices.length)]);
+  }
+  return shown;
+}
+
+// Turns the title into a hint like "B _ _ _ _ I _ _   L _ G _ _ _".
+// Shown letters are capitals, hidden letters are "_", and numbers,
+// punctuation and spaces always show.
+export function letterHint(title, shown) {
+  return Array.from(displayTitle(title))
+    .map((char, position) => {
+      if (char === "`") return "'"; // a backtick would break Discord's code block
+      if (!isLetter(char)) return char;
+      return shown.has(position) ? char.toUpperCase() : "_";
+    })
+    .join(" "); // spaces between letters, and 3 spaces between words
+}
+
+// " (artist: 3)" while the artist bonus is still up for grabs this round.
+function artistBonusText(game, round) {
+  if (round.artistPoints === 0) return "";
+  if (game.artistWinner) return " (artist already named)";
+  return ` (artist: ${round.artistPoints})`;
+}
+
+// Sends one round's hints: the clip, plus the year, letters, cover and artist when it's time.
 // `media` holds the downloaded preview and cover (see playGame).
 async function sendHints(message, game, track, media, round, roundNumber) {
-  // Hint 1 (every round): the audio clip.
+  // Hint 1 (every round): the audio clip. In round 1 it starts at a random
+  // spot, so it isn't always the same famous part of the song.
+  const startAt = round.randomStart
+    ? Math.floor(Math.random() * (PREVIEW_SECONDS - round.seconds + 1))
+    : 0;
   const files = [
-        new AttachmentBuilder(await makeClip(media.audio, round.seconds), {
+    new AttachmentBuilder(await makeClip(media.audio, round.seconds, startAt), {
       name: `guess-${roundNumber}.mp3`,
     }),
   ];
@@ -498,8 +627,20 @@ async function sendHints(message, game, track, media, round, roundNumber) {
     .setDescription(
       `Listen to **${round.seconds} seconds** and type the song title.\n` +
       `You have ${GUESS_TIME_MS / 1000} seconds. ${whoCanGuess} ` +
-      `Worth **${round.points}** point${round.points === 1 ? "" : "s"}.`
+      `Worth **${round.points}** point${round.points === 1 ? "" : "s"}${artistBonusText(game, round)}.`
     );
+
+  // Round 1: the release year and how many words the title has.
+  if (round.showYear) {
+    hint.addFields({ name: "Hint", value: yearHint(track) });
+  }
+
+  // Rounds 2 and 3: some letters of the title. Each round adds to the last one's.
+  if (round.lettersShown > 0) {
+    game.lettersShown = pickLetters(track.trackName, round.lettersShown, game.lettersShown);
+    const letters = shorten(letterHint(track.trackName, game.lettersShown), 1000);
+    hint.addFields({ name: "Title", value: "```\n" + letters + "\n```" }); // a code block keeps the spacing even
+  }
 
   // Hint 2 (rounds 2 and 3): the blurred album cover.
   if (round.showCover) {
@@ -534,7 +675,7 @@ function react(guess, emoji) {
 }
 
 // Listens to the chat for ONE round and returns { winner, reason }:
-//   winner - the first correct guess message, or null
+//   winner - the first guess with the right title, or null
 //   reason - why the round ended: "correct", "time", or "out-of-guesses"
 // The round ends when:
 //   - someone types the right title, or
@@ -542,7 +683,9 @@ function react(guess, emoji) {
 //   - (solo only) the player has used all their guesses.
 // In a group game, one player running out doesn't end the round,
 // so everyone else still gets the full time.
-export function collectGuesses(channel, game, title, timeMs = GUESS_TIME_MS) {
+// The first person to name the artist gets the bonus straight away
+// (saved on game.artistWinner), and the round keeps going.
+export function collectGuesses(channel, game, track, round, timeMs = GUESS_TIME_MS) {
   return new Promise((resolve) => {
     const guessesUsed = new Map(); // userId -> how many guesses they've used this round
     let winner = null;
@@ -577,16 +720,28 @@ export function collectGuesses(channel, game, title, timeMs = GUESS_TIME_MS) {
       }
       guessesUsed.set(userId, used + 1);
 
-      // Right! They win the round.
-      if (isCorrectGuess(guess.content, title)) {
+      // Right title! They win the round.
+      if (isCorrectGuess(guess.content, track.trackName)) {
         winner = guess;
         react(guess, "✅");
         endRound("correct");
         return;
       }
 
-      // Wrong.
-      react(guess, "❌");
+      // Right artist, in a round with a bonus, and nobody has named it yet:
+      // bonus points, and the round keeps going for the title.
+      if (
+        round.artistPoints > 0 &&
+        !game.artistWinner &&
+        isArtistGuess(guess.content, track.artistName)
+      ) {
+        game.artistWinner = { userId, points: round.artistPoints };
+        scores.set(userId, (scores.get(userId) || 0) + round.artistPoints);
+        react(guess, "🎤");
+      } else {
+        // Wrong (this includes naming the artist after someone else already did).
+        react(guess, "❌");
+      }
 
       // In solo, the round is over once the player has used all their guesses.
       if (game.mode === SOLO && used + 1 >= GUESSES_PER_ROUND) {
@@ -618,6 +773,12 @@ function answerCard(track) {
   // Make the title a link to the song on Apple Music, if we have one.
   if (track.trackViewUrl) card.setURL(track.trackViewUrl);
   return card;
+}
+
+// "🎤 Artist bonus: @name +3" at the end of the game, if someone named the artist.
+function artistBonusLine(game) {
+  if (!game.artistWinner) return "";
+  return `\n🎤 Artist bonus: <@${game.artistWinner.userId}> +${game.artistWinner.points}`;
 }
 
 // Runs a whole game: rules and choices, then up to 3 rounds.
@@ -656,7 +817,7 @@ async function playGame(message, typedText) {
 
   // Remember that a game is now running in this channel.
   // (The mode stays null until the starter picks one.)
-  const game = { starterId, mode: null };
+  const game = { starterId, mode: null, artistWinner: null, lettersShown: new Set() };
   activeGames.set(channelId, game);
 
   // "try ... finally" makes sure the channel is ALWAYS freed at the end,
@@ -681,14 +842,13 @@ async function playGame(message, typedText) {
     ]);
     const media = { audio, cover };
 
-
     // Play the rounds one at a time.
     for (let i = 0; i < ROUNDS.length; i++) {
       const round = ROUNDS[i];
       const roundNumber = i + 1; // people count from 1, code counts from 0
 
       await sendHints(message, game, track, media, round, roundNumber);
-      const { winner, reason } = await collectGuesses(message.channel, game, track.trackName);
+      const { winner, reason } = await collectGuesses(message.channel, game, track, round);
 
       // SOMEONE GOT IT: give them the points, show the answer, and end the game.
       if (winner) {
@@ -697,7 +857,9 @@ async function playGame(message, typedText) {
         scores.set(winnerId, total);
 
         const result = {
-          content: `🎉 <@${winnerId}> got it in round ${roundNumber}! +${round.points} (total: ${total})`,
+          content:
+            `🎉 <@${winnerId}> got it in round ${roundNumber}! +${round.points} (total: ${total})` +
+            artistBonusLine(game),
           embeds: [answerCard(track)],
           allowedMentions: { parse: [] }, // show the name without sending a ping
         };
@@ -717,7 +879,7 @@ async function playGame(message, typedText) {
 
     // Nobody got it after the last round: reveal the answer.
     await message.channel.send({
-      content: "😢 Nobody got it! The answer was:",
+      content: "😢 Nobody got it! The answer was:" + artistBonusLine(game),
       embeds: [answerCard(track)],
     });
   } finally {
